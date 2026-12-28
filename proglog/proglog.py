@@ -171,7 +171,9 @@ class ProgressBarLogger(ProgressLogger):
         return (length is not None) and (length < self.ignore_bars_under)
 
     def iter_bar(self, bar_prefix="", **kw):
-        """Iterate through a list while updating a state bar.
+        """Iterate while updating a state bar.
+
+        For a stream of unknown length the total stays unset until exhaustion.
 
         Parameters
         ----------
@@ -195,12 +197,12 @@ class ProgressBarLogger(ProgressLogger):
         if self.bar_is_ignored(bar) or self.iterable_is_too_short(iterable):
             return iterable
         bar = bar_prefix + bar
-        if hasattr(iterable, "__len__"):
-            self(**{bar + "__total": len(iterable)})
+        total = len(iterable) if hasattr(iterable, "__len__") else None
+        self(**{bar + "__total": total})
 
         def new_iterable():
             last_time = time.time()
-            i = 0  # necessary in case the iterator is empty
+            i = -1  # no items completed if the iterator is empty
             for i, it in enumerate(iterable):
                 now_time = time.time()
                 if (i == 0) or (now_time - last_time > self.min_time_interval):
@@ -210,8 +212,10 @@ class ProgressBarLogger(ProgressLogger):
                     last_time = now_time
                 yield it
 
-            if self.bars[bar]["index"] != i:
+            if i >= 0 and self.bars[bar]["index"] != i:
                 self(**{bar + "__index": i})
+            if total is None:
+                self(**{bar + "__total": i + 1})
             self(**{bar + "__index": i + 1})
 
         return new_iterable()
@@ -346,12 +350,11 @@ class TqdmProgressBarLogger(ProgressBarLogger):
         if (bar not in self.tqdm_bars) or (self.tqdm_bars[bar] is None):
             self.new_tqdm_bar(bar)
         if attr == "index":
-            if value >= old_value:
-                total = self.bars[bar]["total"]
-                if total and (value >= total):
-                    self.close_tqdm_bar(bar)
-                else:
-                    self.tqdm_bars[bar].update(value - old_value)
+            total = self.bars[bar]["total"]
+            if total is not None and value >= total:
+                self.close_tqdm_bar(bar)
+            elif value >= old_value:
+                self.tqdm_bars[bar].update(value - old_value)
             else:
                 self.new_tqdm_bar(bar)
                 self.tqdm_bars[bar].update(value + 1)
